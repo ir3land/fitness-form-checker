@@ -1,15 +1,18 @@
-"""Part 6: count every squat attempt from the knee angle."""
+"""Part 10: count squat attempts, with lines set from your standing angle."""
 
-ATTEMPT_ANGLE = 140
-UP_ANGLE = 160
+ATTEMPT_DROP = 35
+UP_DROP = 12
 
 
 class RepCounter:
-    def __init__(self, attempt_angle=ATTEMPT_ANGLE, up_angle=UP_ANGLE):
-        self.attempt_angle = attempt_angle
-        self.up_angle = up_angle
+    def __init__(self):
         self.stage = "up"
         self.attempts = 0
+        self.calibrate(180)
+
+    def calibrate(self, standing_angle):
+        self.attempt_angle = standing_angle - ATTEMPT_DROP
+        self.up_angle = standing_angle - UP_DROP
 
     def update(self, angle):
         if self.stage == "up" and angle < self.attempt_angle:

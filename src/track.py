@@ -4,22 +4,22 @@ import sys
 import cv2
 import mediapipe as mp
 from mediapipe.tasks.python import BaseOptions, vision
-from angles import angle_at, leg_points
-from depth import DepthChecker, hip_depth
+
+from angles import angle_at, leg_points, world_points
+from depth import IMAGE_UP, DepthChecker, UpFinder, hip_depth
+from ready import ReadyCheck, start_problem, view_problem
 from reps import RepCounter
 from smooth import PointSmoother
-from angles import angle_at, leg_points, world_points
 
 MODEL_PATH = "models/pose_landmarker_lite.task"
 MIN_VISIBILITY = 0.5
+MAX_SECONDS = 30
 CONNECTIONS = vision.PoseLandmarksConnections.POSE_LANDMARKS
-MAX_SECONDS = float("inf")  # no limit; set a number to stop early
 
 # HUD colours, in blue, green, red
 ACCENT = (80, 255, 170)   # lime
 WARN = (0, 140, 255)      # orange
 WHITE = (255, 255, 255)
-MUTED = (175, 175, 175)
 FONT = cv2.FONT_HERSHEY_DUPLEX
 
 
@@ -54,6 +54,16 @@ def draw_skeleton(frame, landmarks):
                        4, WHITE, -1, cv2.LINE_AA)
 
 
+def show(frame, text, row=0):
+    # each row is a darkened strip with a lime edge; rows stack into one card
+    top = 20 + 60 * row
+    frame[top:top + 60, 20:540] = (
+        frame[top:top + 60, 20:540] * 0.25).astype("uint8")
+    cv2.rectangle(frame, (20, top), (26, top + 60), ACCENT, -1)
+    cv2.putText(frame, text.upper(), (45, top + 39), FONT, 0.8,
+                WHITE, 2, cv2.LINE_AA)
+
+
 def main():
     source = sys.argv[1] if len(sys.argv) > 1 else "0"
     if source.isdigit():
@@ -65,6 +75,10 @@ def main():
     counter = RepCounter()
     checker = DepthChecker()
     smoother = PointSmoother()
+    ready = ReadyCheck()
+    up_finder = UpFinder()
+    up = IMAGE_UP
+    standing = []
     frame_number = 0
 
     while True:
@@ -78,45 +92,65 @@ def main():
         result = tracker.detect_for_video(image, timestamp_ms)
 
         if result.pose_landmarks:
-          landmarks = result.pose_landmarks[0]
-          draw_skeleton(frame, landmarks)
-          height, width = frame.shape[:2]
-          side, flat = leg_points(landmarks, width, height)
-          flat_angle = angle_at(*flat)
-          world = result.pose_world_landmarks[0]
-          hip, knee, ankle = smoother.update(side, world_points(world, side))
-          angle = angle_at(hip, knee, ankle)
-          depth = hip_depth(hip, knee)
-          # stats card: darkened panel with a lime edge
-          frame[20:250, 20:470] = (frame[20:250, 20:470] * 0.25).astype("uint8")
-          cv2.rectangle(frame, (20, 20), (26, 250), ACCENT, -1)
-          cv2.putText(frame, f"{side.upper()} KNEE", (250, 55), FONT, 0.6,
-                      MUTED, 1, cv2.LINE_AA)
-          cv2.putText(frame, f"{angle:.0f} deg", (250, 100), FONT, 1.2,
-                      WHITE, 2, cv2.LINE_AA)
-          cv2.putText(frame, f"2D {flat_angle:.0f} deg", (250, 130), FONT, 0.6,
-                      MUTED, 1, cv2.LINE_AA)
-          attempts = counter.update(angle)
-          cue = checker.update(depth, counter.stage)
-          cv2.putText(frame, "REPS", (45, 55), FONT, 0.6,
-                      MUTED, 1, cv2.LINE_AA)
-          cv2.putText(frame, f"{attempts}", (42, 125), FONT, 2.4,
-                      WHITE, 4, cv2.LINE_AA)
-          cv2.putText(frame, f"{checker.good} GOOD DEPTH", (45, 155), FONT, 0.6,
-                      ACCENT, 1, cv2.LINE_AA)
-          # depth bar: fills as the hip drops, tick marks the target
-          status = cue or checker.verdict
-          colour = ACCENT if status in ("stand up", "good depth") else WARN
-          fill = min(max((depth + 1) / 1.25, 0), 1)
-          target = int(45 + 400 * (checker.target + 1) / 1.25)
-          cv2.rectangle(frame, (45, 180), (445, 192), (70, 70, 70), -1)
-          cv2.rectangle(frame, (45, 180), (45 + int(400 * fill), 192),
-                        ACCENT if depth >= checker.target else WARN, -1)
-          cv2.line(frame, (target, 174), (target, 198), WHITE, 2)
-          cv2.putText(frame, f"DEPTH {depth:.2f}", (45, 230), FONT, 0.6,
-                      MUTED, 1, cv2.LINE_AA)
-          cv2.putText(frame, status.upper(), (250, 232), FONT, 0.8,
-                      colour, 2, cv2.LINE_AA)
+            landmarks = result.pose_landmarks[0]
+            world = result.pose_world_landmarks[0]
+            height, width = frame.shape[:2]
+            side, flat = leg_points(landmarks, width, height)
+            raw = world_points(world, side)
+            view = view_problem(landmarks, side)
+            if not view:
+                draw_skeleton(frame, landmarks)
+            ready.watch(view)
+            was_ready = ready.ready
+            message = ready.update(start_problem(landmarks, world, side))
+
+            if not ready.ready:
+                if ready.good_frames > 0:
+                    up_finder.add(raw[0], raw[2])
+                    standing.append(angle_at(*raw))
+                    message = f"hold still (knee {standing[-1]:.0f})"
+                else:
+                    up_finder.reset()
+                    standing.clear()
+                    counter.stage = "up"
+                    checker.deepest = None
+                show(frame, message)
+            elif view:
+                show(frame, view)
+            else:
+                if not was_ready and standing:
+                    up = up_finder.direction()
+                    counter.calibrate(sum(standing) / len(standing))
+                flat_angle = angle_at(*flat)
+                hip, knee, ankle = smoother.update(side, raw)
+                angle = angle_at(hip, knee, ankle)
+                depth = hip_depth(hip, knee, up)
+                attempts = counter.update(angle)
+                cue = checker.update(depth, counter.stage)
+                show(frame, f"{side} knee 3D {angle:.0f} / 2D {flat_angle:.0f}")
+                show(frame, "reps", 1)
+                cv2.putText(frame, f"{attempts}", (140, 132), FONT, 2.0,
+                            WHITE, 4, cv2.LINE_AA)
+                cv2.putText(frame, f"{checker.good} GOOD DEPTH", (300, 119), FONT,
+                            0.7, ACCENT, 2, cv2.LINE_AA)
+                show(frame, f"depth {depth:.2f}", 2)
+                # cue: lime when the rep is on track, orange when it is not
+                status = cue or checker.verdict
+                cv2.putText(frame, status.upper(), (260, 179), FONT, 0.8,
+                            ACCENT if status in ("stand up", "good depth")
+                            else WARN, 2, cv2.LINE_AA)
+                # depth bar: fills as the hip drops, tick marks the target
+                show(frame, "", 3)
+                fill = min(max((depth + 1) / 1.25, 0), 1)
+                target = int(45 + 470 * (checker.target + 1) / 1.25)
+                cv2.rectangle(frame, (45, 214), (515, 226), (70, 70, 70), -1)
+                cv2.rectangle(frame, (45, 214), (45 + int(470 * fill), 226),
+                              ACCENT if depth >= checker.target else WARN, -1)
+                cv2.line(frame, (target, 208), (target, 232), WHITE, 2)
+        else:
+            ready.watch("no person")
+            show(frame, "no person found")
+
         cv2.imshow("Form checker", frame)
         if cv2.waitKey(1) & 0xFF == ord("q"):
             break
