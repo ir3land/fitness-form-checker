@@ -17,13 +17,19 @@ class DepthChecker:
         self.target = target
         self.deepest = None
         self.verdict = ""
+        self.good = 0
 
     def update(self, depth, stage):
+        """Returns the cue to show on this frame."""
         if stage == "down":
             if self.deepest is None or depth > self.deepest:
                 self.deepest = depth
-        elif self.deepest is not None:
-            good = self.deepest >= self.target
-            self.verdict = "good depth" if good else "too shallow"
+            return "stand up" if self.deepest >= self.target else "go lower"
+        if self.deepest is not None:
+            if self.deepest >= self.target:
+                self.verdict = "good depth"
+                self.good += 1
+            else:
+                self.verdict = "too shallow"
             self.deepest = None
-        return self.verdict
+        return ""

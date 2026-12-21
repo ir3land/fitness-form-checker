@@ -17,7 +17,7 @@ class PointSmoother:
         count = len(self.history)
         smoothed = []
         for i in range(len(points)):
-            x = sum(frame[i][0] for frame in self.history) / count
-            y = sum(frame[i][1] for frame in self.history) / count
-            smoothed.append((x, y))
+            smoothed.append(tuple(
+                sum(frame[i][axis] for frame in self.history) / count
+                for axis in range(len(points[i]))))
         return smoothed

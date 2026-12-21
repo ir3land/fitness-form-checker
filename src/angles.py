@@ -30,3 +30,8 @@ def leg_points(landmarks, width, height):
     points = [(landmarks[i].x * width, landmarks[i].y * height)
               for i in LEGS[side]]
     return side, points
+
+def world_points(world_landmarks, side):
+    """One leg's hip, knee and ankle as 3D positions in metres."""
+    return [(world_landmarks[i].x, world_landmarks[i].y, world_landmarks[i].z)
+            for i in LEGS[side]]
