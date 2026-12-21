@@ -24,8 +24,9 @@ def clearer_side(landmarks):
     return max(LEGS, key=score)
 
 
-def knee_angle(landmarks, width, height):
+def leg_points(landmarks, width, height):
+    """The clearer leg's hip, knee and ankle as pixel positions."""
     side = clearer_side(landmarks)
     points = [(landmarks[i].x * width, landmarks[i].y * height)
               for i in LEGS[side]]
-    return side, angle_at(*points)
+    return side, points

@@ -4,7 +4,8 @@ import sys
 import cv2
 import mediapipe as mp
 from mediapipe.tasks.python import BaseOptions, vision
-from angles import knee_angle
+from angles import angle_at, leg_points
+from depth import DepthChecker, hip_depth
 from reps import RepCounter
 
 MODEL_PATH = "models/pose_landmarker_lite.task"
@@ -48,6 +49,7 @@ def main():
     fps = video.get(cv2.CAP_PROP_FPS) or 30
     tracker = make_tracker()
     counter = RepCounter()
+    checker = DepthChecker()
     frame_number = 0
 
     while True:
@@ -64,10 +66,12 @@ def main():
           landmarks = result.pose_landmarks[0]
           draw_skeleton(frame, landmarks)
           height, width = frame.shape[:2]
-          side, angle = knee_angle(landmarks, width, height)
+          side, (hip, knee, ankle) = leg_points(landmarks, width, height)
+          angle = angle_at(hip, knee, ankle)
           reps = counter.update(angle)
-          cv2.putText(frame, f"reps: {reps} ({counter.stage})", (30, 120),
-                      cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 255, 255), 3)
+          verdict = checker.update(hip_depth(hip, knee), counter.stage)
+          cv2.putText(frame, verdict, (30, 180),
+                    cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 255, 255), 3)
 
         cv2.imshow("Form checker", frame)
         if cv2.waitKey(1) & 0xFF == ord("q"):
