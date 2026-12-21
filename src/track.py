@@ -7,11 +7,12 @@ from mediapipe.tasks.python import BaseOptions, vision
 from angles import angle_at, leg_points
 from depth import DepthChecker, hip_depth
 from reps import RepCounter
+from smooth import PointSmoother
 
 MODEL_PATH = "models/pose_landmarker_lite.task"
 MIN_VISIBILITY = 0.5
 CONNECTIONS = vision.PoseLandmarksConnections.POSE_LANDMARKS
-MAX_SECONDS = 5
+MAX_SECONDS = float("inf")  # no limit; set a number to stop early
 
 
 def make_tracker():
@@ -50,6 +51,7 @@ def main():
     tracker = make_tracker()
     counter = RepCounter()
     checker = DepthChecker()
+    smoother = PointSmoother()
     frame_number = 0
 
     while True:
@@ -66,13 +68,16 @@ def main():
           landmarks = result.pose_landmarks[0]
           draw_skeleton(frame, landmarks)
           height, width = frame.shape[:2]
-          side, (hip, knee, ankle) = leg_points(landmarks, width, height)
+          side, points = leg_points(landmarks, width, height)
+          hip, knee, ankle = smoother.update(side, points)
           angle = angle_at(hip, knee, ankle)
-          reps = counter.update(angle)
+          counter.update(angle)
           verdict = checker.update(hip_depth(hip, knee), counter.stage)
           cv2.putText(frame, verdict, (30, 180),
                     cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 255, 255), 3)
 
+        cv2.putText(frame, f"Reps: {counter.count}", (30, 100),
+                    cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 255, 255), 3)
         cv2.imshow("Form checker", frame)
         if cv2.waitKey(1) & 0xFF == ord("q"):
             break
