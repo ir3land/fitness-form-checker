@@ -1,56 +1,13 @@
-"""Part 10: check the view and the starting position before counting."""
-import math
-
-from angles import LEGS, P, world_points
+"""Part 11: the ready check shared by every exercise."""
 
 HOLD_FRAMES = 30
 LOSE_FRAMES = 15
 EDGE = 0.02
-MIN_LEG_VISIBILITY = 0.5
-MAX_BODY_SPAN = 0.85
-UPRIGHT = 0.85
-PART_NAMES = ("hips", "knees", "feet")
 
 
 def inside_frame(landmark):
     return (EDGE <= landmark.x <= 1 - EDGE
             and EDGE <= landmark.y <= 1 - EDGE)
-
-
-def upright(upper, lower):
-    """1.0 when `lower` is straight below `upper`, 0.0 when they are level."""
-    length = math.dist(upper, lower)
-    if length == 0:
-        return 0.0
-    return (lower[1] - upper[1]) / length
-
-
-def view_problem(landmarks, side):
-    """What stops the camera seeing the legs, or None if it sees them."""
-    for leg in LEGS.values():
-        for i, name in zip(leg, PART_NAMES):
-            if not inside_frame(landmarks[i]):
-                return f"step back: {name} out of frame"
-    top = min(landmarks[P.LEFT_SHOULDER].y, landmarks[P.RIGHT_SHOULDER].y)
-    bottom = max(landmarks[P.LEFT_ANKLE].y, landmarks[P.RIGHT_ANKLE].y)
-    if bottom - top > MAX_BODY_SPAN:
-        return "step back: too close"
-    for i, name in zip(LEGS[side], PART_NAMES):
-        if (landmarks[i].visibility or 0) < MIN_LEG_VISIBILITY:
-            return f"{name} hidden: move or turn"
-    return None
-
-
-def start_problem(landmarks, world_landmarks, side):
-    """The first thing wrong with the starting pose, or None if it is fine."""
-    problem = view_problem(landmarks, side)
-    if problem:
-        return problem
-    for leg_side in LEGS:
-        hip, knee, ankle = world_points(world_landmarks, leg_side)
-        if upright(hip, knee) < UPRIGHT or upright(knee, ankle) < UPRIGHT:
-            return "stand up straight to start"
-    return None
 
 
 class ReadyCheck:

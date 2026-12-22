@@ -1,20 +1,18 @@
-"""Part 1: draw a skeleton on a video using MediaPipe pose tracking."""
-import sys
+"""Part 11: the tracker. It runs the camera and the ready check for any exercise."""
+import argparse
 
 import cv2
 import mediapipe as mp
 from mediapipe.tasks.python import BaseOptions, vision
 
-from angles import angle_at, leg_points, world_points
-from depth import DepthChecker, UpFinder, UpKeeper, hip_depth
-from ready import ReadyCheck, start_problem, view_problem
-from reps import RepCounter
-from smooth import PointSmoother
+from ready import ReadyCheck
+from squat import Squat
 
 MODEL_PATH = "models/pose_landmarker_lite.task"
 MIN_VISIBILITY = 0.5
 MAX_SECONDS = 30
 CONNECTIONS = vision.PoseLandmarksConnections.POSE_LANDMARKS
+EXERCISES = {"squat": Squat}
 
 # HUD colours, in blue, green, red
 ACCENT = (80, 255, 170)   # lime
@@ -64,21 +62,25 @@ def show(frame, text, row=0):
                 WHITE, 2, cv2.LINE_AA)
 
 
+def read_command():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("source", nargs="?", default="0",
+                        help="video file, camera number or stream address")
+    parser.add_argument("--exercise", choices=EXERCISES, default="squat")
+    return parser.parse_args()
+
+
 def main():
-    source = sys.argv[1] if len(sys.argv) > 1 else "0"
+    command = read_command()
+    source = command.source
     if source.isdigit():
         source = int(source)
     live = isinstance(source, int) or "://" in source
     video = cv2.VideoCapture(source)
     fps = video.get(cv2.CAP_PROP_FPS) or 30
     tracker = make_tracker()
-    counter = RepCounter()
-    checker = DepthChecker()
-    smoother = PointSmoother()
+    exercise = EXERCISES[command.exercise]()
     ready = ReadyCheck()
-    up_finder = UpFinder()
-    keeper = UpKeeper()
-    standing = []
     frame_number = 0
 
     while True:
@@ -95,66 +97,52 @@ def main():
             landmarks = result.pose_landmarks[0]
             world = result.pose_world_landmarks[0]
             height, width = frame.shape[:2]
-            side, flat = leg_points(landmarks, width, height)
-            raw = world_points(world, side)
-            view = view_problem(landmarks, side)
+            side, flat, raw = exercise.points(landmarks, world, width, height)
+            view = exercise.view_problem(landmarks, side)
             if not view:
                 draw_skeleton(frame, landmarks)
             ready.watch(view)
             was_ready = ready.ready
-            pose = start_problem(landmarks, world, side)
+            pose = exercise.start_problem(landmarks, world, side)
             message = ready.update(pose)
 
             if not ready.ready:
                 if ready.good_frames > 0:
-                    up_finder.add(raw[0], raw[2])
-                    standing.append(angle_at(*raw))
-                    message = f"hold still (knee {standing[-1]:.0f})"
+                    message = f"hold still {exercise.hold(raw)}"
                 else:
-                    up_finder.reset()
-                    standing.clear()
-                    counter.stage = "up"
-                    checker.deepest = None
+                    exercise.reset()
                 show(frame, message)
             elif view:
                 show(frame, view)
             else:
-                if not was_ready and standing:
-                    keeper.set(up_finder.direction())
-                    counter.calibrate(sum(standing) / len(standing))
-                    up_finder.reset()
-                    standing.clear()
-                flat_angle = angle_at(*flat)
-                hip, knee, ankle = smoother.update(side, raw)
-                angle = angle_at(hip, knee, ankle)
-                depth = hip_depth(hip, knee, keeper.up)
-                attempts = counter.update(angle)
-                cue = checker.update(depth, counter.stage)
-                show(frame, f"{side} knee 3D {angle:.0f} / 2D {flat_angle:.0f}")
-                tally = f"{checker.good} good, {checker.borderline} borderline"
-                show(frame, "reps", 1)
-                cv2.putText(frame, f"{attempts}", (140, 132), FONT, 2.0,
+                if not was_ready:
+                    exercise.calibrate()
+                lines, moved, numbers = exercise.measure(
+                    side, flat, raw, pose)
+                for row, line in enumerate(lines):
+                    show(frame, line, row)
+                cv2.putText(frame, f"{numbers['reps']}", (140, 132), FONT, 2.0,
                             WHITE, 4, cv2.LINE_AA)
-                cv2.putText(frame, tally.upper(), (250, 119), FONT, 0.6,
-                            ACCENT, 2, cv2.LINE_AA)
-                show(frame, f"depth {depth:.2f}", 2)
+                cv2.putText(frame, numbers["tally"].upper(), (250, 119), FONT,
+                            0.6, ACCENT, 2, cv2.LINE_AA)
                 # cue: lime when the rep is on track, orange when it is not
-                status = cue or checker.verdict
-                cv2.putText(frame, status.upper(), (260, 179), FONT, 0.8,
-                            ACCENT if status in ("stand up", "good depth")
-                            else WARN, 2, cv2.LINE_AA)
-                # depth bar: fills as the hip drops, tick marks the target
-                show(frame, "", 3)
-                fill = min(max((depth + 1) / 1.25, 0), 1)
-                target = int(45 + 470 * (checker.target + 1) / 1.25)
-                cv2.rectangle(frame, (45, 214), (515, 226), (70, 70, 70), -1)
-                cv2.rectangle(frame, (45, 214), (45 + int(470 * fill), 226),
-                              ACCENT if depth >= checker.target else WARN, -1)
-                cv2.line(frame, (target, 208), (target, 232), WHITE, 2)
-                standing_now = counter.stage == "up" and not pose
-                if standing_now and keeper.follow(hip, ankle):
+                cv2.putText(frame, numbers["status"].upper(), (260, 179), FONT,
+                            0.8, ACCENT if numbers["on_track"] else WARN,
+                            2, cv2.LINE_AA)
+                # progress bar under the lines, tick marks the goal
+                show(frame, "", len(lines))
+                bar = 34 + 60 * len(lines)
+                reached = numbers["progress"] >= numbers["goal"]
+                cv2.rectangle(frame, (45, bar), (515, bar + 12),
+                              (70, 70, 70), -1)
+                cv2.rectangle(frame, (45, bar),
+                              (45 + int(470 * numbers["progress"]), bar + 12),
+                              ACCENT if reached else WARN, -1)
+                goal = 45 + int(470 * numbers["goal"])
+                cv2.line(frame, (goal, bar - 6), (goal, bar + 18), WHITE, 2)
+                if moved:
                     ready.restart()
-                    show(frame, "camera moved: hold still", 3)
+                    show(frame, "camera moved: hold still", len(lines))
         else:
             ready.watch("no person")
             show(frame, "no person found")
