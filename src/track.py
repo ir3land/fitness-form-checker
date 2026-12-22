@@ -1,10 +1,11 @@
-"""Part 11: the tracker. It runs the camera and the ready check for any exercise."""
+"""Part 12: the tracker. It runs the camera and the ready check for any exercise."""
 import argparse
 
 import cv2
 import mediapipe as mp
 from mediapipe.tasks.python import BaseOptions, vision
 
+from pushup import PushUp
 from ready import ReadyCheck
 from squat import Squat
 
@@ -12,7 +13,7 @@ MODEL_PATH = "models/pose_landmarker_lite.task"
 MIN_VISIBILITY = 0.5
 MAX_SECONDS = 30
 CONNECTIONS = vision.PoseLandmarksConnections.POSE_LANDMARKS
-EXERCISES = {"squat": Squat}
+EXERCISES = {"squat": Squat, "pushup": PushUp}
 
 # HUD colours, in blue, green, red
 ACCENT = (80, 255, 170)   # lime

@@ -71,8 +71,10 @@ class UpKeeper:
 
 
 class DepthChecker:
-    def __init__(self, target=DEPTH_TARGET, band=BORDERLINE):
+    def __init__(self, target=DEPTH_TARGET, band=BORDERLINE,
+                 rise_cue="stand up"):
         self.target = target
+        self.rise_cue = rise_cue
         self.band = band
         self.deepest = None
         self.verdict = ""
@@ -93,7 +95,7 @@ class DepthChecker:
                 self.deepest = depth
             grade = self.grade(self.deepest)
             if grade == "good depth":
-                return "stand up"
+                return self.rise_cue
             return "a little lower" if grade == "borderline" else "go lower"
         if self.deepest is not None:
             self.verdict = self.grade(self.deepest)
