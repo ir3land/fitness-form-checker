@@ -6,7 +6,7 @@ import mediapipe as mp
 from mediapipe.tasks.python import BaseOptions, vision
 
 from angles import angle_at, leg_points, world_points
-from depth import IMAGE_UP, DepthChecker, UpFinder, hip_depth
+from depth import DepthChecker, UpFinder, UpKeeper, hip_depth
 from ready import ReadyCheck, start_problem, view_problem
 from reps import RepCounter
 from smooth import PointSmoother
@@ -77,7 +77,7 @@ def main():
     smoother = PointSmoother()
     ready = ReadyCheck()
     up_finder = UpFinder()
-    up = IMAGE_UP
+    keeper = UpKeeper()
     standing = []
     frame_number = 0
 
@@ -102,7 +102,8 @@ def main():
                 draw_skeleton(frame, landmarks)
             ready.watch(view)
             was_ready = ready.ready
-            message = ready.update(start_problem(landmarks, world, side))
+            pose = start_problem(landmarks, world, side)
+            message = ready.update(pose)
 
             if not ready.ready:
                 if ready.good_frames > 0:
@@ -119,20 +120,23 @@ def main():
                 show(frame, view)
             else:
                 if not was_ready and standing:
-                    up = up_finder.direction()
+                    keeper.set(up_finder.direction())
                     counter.calibrate(sum(standing) / len(standing))
+                    up_finder.reset()
+                    standing.clear()
                 flat_angle = angle_at(*flat)
                 hip, knee, ankle = smoother.update(side, raw)
                 angle = angle_at(hip, knee, ankle)
-                depth = hip_depth(hip, knee, up)
+                depth = hip_depth(hip, knee, keeper.up)
                 attempts = counter.update(angle)
                 cue = checker.update(depth, counter.stage)
                 show(frame, f"{side} knee 3D {angle:.0f} / 2D {flat_angle:.0f}")
+                tally = f"{checker.good} good, {checker.borderline} borderline"
                 show(frame, "reps", 1)
                 cv2.putText(frame, f"{attempts}", (140, 132), FONT, 2.0,
                             WHITE, 4, cv2.LINE_AA)
-                cv2.putText(frame, f"{checker.good} GOOD DEPTH", (300, 119), FONT,
-                            0.7, ACCENT, 2, cv2.LINE_AA)
+                cv2.putText(frame, tally.upper(), (250, 119), FONT, 0.6,
+                            ACCENT, 2, cv2.LINE_AA)
                 show(frame, f"depth {depth:.2f}", 2)
                 # cue: lime when the rep is on track, orange when it is not
                 status = cue or checker.verdict
@@ -147,6 +151,10 @@ def main():
                 cv2.rectangle(frame, (45, 214), (45 + int(470 * fill), 226),
                               ACCENT if depth >= checker.target else WARN, -1)
                 cv2.line(frame, (target, 208), (target, 232), WHITE, 2)
+                standing_now = counter.stage == "up" and not pose
+                if standing_now and keeper.follow(hip, ankle):
+                    ready.restart()
+                    show(frame, "camera moved: hold still", 3)
         else:
             ready.watch("no person")
             show(frame, "no person found")
